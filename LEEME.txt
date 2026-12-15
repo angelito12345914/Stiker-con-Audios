@@ -1,0 +1,23 @@
+MI BOT DE STICKERS
+
+TERMUX:    bash start.sh
+WINDOWS:   abrir iniciar.bat  (necesita Node.js 18+ y ffmpeg)
+
+Primera vez: elige vincular con código (1) o QR (2).
+Edita config/config.js para cambiar prefijo, nombre y autor.
+
+COMANDOS
+  #s                  foto o video -> sticker (también respondiendo a uno)
+  #s "texto"          sticker con texto abajo
+  #toimg              sticker -> imagen
+  #setname Pack | Autor   tu nombre en los stickers  (#setname reset para quitarlo)
+  #tomp3              saca el audio de un video o nota de voz
+  #tovn               convierte audio/video en nota de voz
+  #speed 1.5          cambia la velocidad de un audio (0.5 a 3)
+  #voz ardilla|grave|eco|robot|rapido|lento
+  #menu               lista de comandos
+
+Para agregar un comando nuevo: crea un archivo en plugins/ con
+{ name, aliases, help, run }  (mira plugins/toimg.js como ejemplo).
+
+IMPORTANTE: no compartas la carpeta baileys_auth_info (es tu sesión).
