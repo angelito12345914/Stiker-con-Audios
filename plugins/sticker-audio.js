@@ -1,0 +1,54 @@
+import config from '../config/config.js'
+import {
+  findMedia, download, videoToWebp, addExif, probeDuration, toSoundOgg, toVoiceNote
+} from '../utils/media.js'
+import { sendSoundSticker } from '../utils/soundSticker.js'
+import { getName } from '../utils/store.js'
+
+export default {
+  name: 's+a',
+  aliases: ['sa', 'sticker+audio'],
+  help: 'Video a sticker CON sonido. Con texto: #s+a "hola"',
+  async run({ sock, m, jid, args, sender, reply }) {
+    const media = findMedia(m)
+    if (!media || media.type !== 'videoMessage') {
+      return reply(
+        `Manda un video con *${config.prefix}s+a*, o responde a uno con ese comando.\n` +
+        `Con texto: *${config.prefix}s+a "tu texto"*`
+      )
+    }
+
+    const text = args.join(' ').replace(/["“”]/g, '').trim().slice(0, 80)
+    const buffer = await download(sock, media.message)
+
+    const real = await probeDuration(buffer)
+    const seconds = Math.min(real || config.maxVideoSeconds, config.maxVideoSeconds)
+
+    const webp = await videoToWebp(buffer, text)
+    const custom = await getName(sender)
+    const sticker = await addExif(webp, custom?.packName, custom?.author)
+
+    let audio
+    try {
+      audio = await toSoundOgg(buffer, seconds)
+    } catch {
+      return reply('Ese video no tiene audio. Usa *' + config.prefix + 's* para un sticker normal.')
+    }
+
+    // Modo "separate": sticker normal + nota de voz (por si el nativo falla)
+    const sendSeparate = async () => {
+      await sock.sendMessage(jid, { sticker }, { quoted: m })
+      const ptt = await toVoiceNote(buffer)
+      await sock.sendMessage(jid, { audio: ptt, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { quoted: m })
+    }
+
+    if (config.soundStickerMode === 'separate') return sendSeparate()
+
+    try {
+      await sendSoundSticker(sock, jid, sticker, audio, seconds, m)
+    } catch (e) {
+      console.error('[s+a] falló el envío nativo, mando por separado:', e.message)
+      await sendSeparate()
+    }
+  }
+}
