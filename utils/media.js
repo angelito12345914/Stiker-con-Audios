@@ -249,6 +249,40 @@ export function applyVoice(buffer, effect) {
   ])
 }
 
+// ---------- Sound stickers ----------
+
+// Duración en segundos (usa ffprobe, que viene con ffmpeg). null si no se puede saber.
+export async function probeDuration(buffer) {
+  const file = path.join(os.tmpdir(), `${crypto.randomBytes(6).toString('hex')}.bin`)
+  await fs.writeFile(file, buffer)
+  try {
+    const out = await new Promise((resolve, reject) => {
+      const p = spawn('ffprobe', [
+        '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file
+      ])
+      let data = ''
+      p.stdout.on('data', (d) => (data += d))
+      p.on('error', reject)
+      p.on('close', () => resolve(data.trim()))
+    })
+    const n = parseFloat(out)
+    return Number.isFinite(n) ? n : null
+  } catch {
+    return null
+  } finally {
+    fs.unlink(file).catch(() => {})
+  }
+}
+
+// Audio en ogg/opus (el formato que usa WhatsApp para el sonido del sticker)
+export function toSoundOgg(buffer, seconds) {
+  return withTemp(buffer, 'bin', 'ogg', [
+    '-vn', '-t', String(seconds),
+    '-c:a', 'libopus', '-b:a', '32k', '-ar', '48000', '-ac', '1',
+    '-application', 'voip'
+  ])
+}
+
 // ---------- Metadatos del sticker (nombre del paquete y autor) ----------
 
 export async function addExif(webpBuffer, packName = config.packName, author = config.author) {
