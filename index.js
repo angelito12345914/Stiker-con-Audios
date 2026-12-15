@@ -105,6 +105,9 @@ async function start() {
 }
 
 // ---------- Manejo de comandos ----------
+// Comandos rápidos que no necesitan reacción
+const QUIET_COMMANDS = new Set(['menu', 'setname'])
+
 async function handle(sock, m) {
   if (!m.message || m.key.remoteJid === 'status@broadcast') return
   const text = getText(m).trim()
@@ -120,10 +123,18 @@ async function handle(sock, m) {
     : (m.key.participant || jid)
   const reply = (t) => sock.sendMessage(jid, { text: t }, { quoted: m })
 
+  // Reacción al mensaje: ⏳ mientras trabaja, ✅ al terminar, ❌ si falla
+  const quiet = QUIET_COMMANDS.has(plugin.name)
+  const react = (emoji) =>
+    quiet ? null : sock.sendMessage(jid, { react: { text: emoji, key: m.key } }).catch(() => {})
+
   try {
+    await react('⏳')
     await plugin.run({ sock, m, jid, sender, args, text, reply, plugins })
+    await react('✅')
   } catch (e) {
     console.error(`[${plugin.name}]`, e.message)
+    await react('❌')
     await reply('⚠️ Ocurrió un error: ' + e.message.split('\n')[0])
   }
 }

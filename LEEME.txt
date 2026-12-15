@@ -9,15 +9,25 @@ Edita config/config.js para cambiar prefijo, nombre y autor.
 COMANDOS
   #s                  foto o video -> sticker (también respondiendo a uno)
   #s "texto"          sticker con texto abajo
+  #s+a                video -> sticker CON SONIDO (también #s+a "texto")
   #toimg              sticker -> imagen
   #setname Pack | Autor   tu nombre en los stickers  (#setname reset para quitarlo)
   #tomp3              saca el audio de un video o nota de voz
   #tovn               convierte audio/video en nota de voz
   #speed 1.5          cambia la velocidad de un audio (0.5 a 3)
   #voz ardilla|grave|eco|robot|rapido|lento
+  #todos mensaje      menciona a todos en el grupo (solo admins por defecto)
+  #ping               velocidad y salud del bot
   #menu               lista de comandos
 
 Para agregar un comando nuevo: crea un archivo en plugins/ con
 { name, aliases, help, run }  (mira plugins/toimg.js como ejemplo).
 
 IMPORTANTE: no compartas la carpeta baileys_auth_info (es tu sesión).
+
+STICKERS CON SONIDO (#s+a)
+- Necesita que quien lo recibe tenga WhatsApp actualizado.
+- config/config.js > soundStickerMode:
+    'native'   = un solo sticker con sonido (por defecto)
+    'separate' = sticker normal + nota de voz (si el nativo llega mudo)
+- Pruébalo enviándoselo a otra persona o a un grupo, no a tu propio chat.
