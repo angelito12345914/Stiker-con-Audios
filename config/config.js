@@ -7,4 +7,5 @@ export default {
   fontPath: '',                // opcional: ruta a una fuente .ttf para el texto de los stickers
   soundStickerMode: 'native',  // 'native' = sticker con sonido real | 'separate' = sticker + nota de voz
   todosOnlyAdmins: true        // #todos solo para admins del grupo (false = cualquiera)
+  owners: '18097042122'
 }
