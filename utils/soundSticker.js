@@ -5,7 +5,7 @@
 //     └─ FutureProofMessage.message (campo 1) = Message
 //          └─ stickerMessage (campo 26) = StickerMessage normal
 //               └─ audioMessage (campo 26) = AudioMessage (ogg/opus)
-// Baileys no conoce esos campos, así que se arma el mensaje a mano
+// Baileys no conoce esos campos, así que se agregan a mano
 // solo para los stickers que registramos aquí. El resto de mensajes no se toca.
 
 import crypto from 'node:crypto'
@@ -31,25 +31,31 @@ function lenField(fieldNumber, payload) {
   return Buffer.concat([varint((fieldNumber << 3) | 2), varint(payload.length), payload])
 }
 
-export function buildSoundStickerBytes(msg, audioBytes, originalEncode) {
-  // 1) el mensaje original SIN stickerMessage (conserva messageContextInfo, etc.)
-  const rest = Object.assign(Object.create(Object.getPrototypeOf(msg)), msg, {
-    stickerMessage: null
-  })
-  const restBytes = Buffer.from(originalEncode(rest).finish())
+// Escribe bytes ya codificados dentro de un Writer de protobufjs (sin prefijo de longitud)
+function writeRaw(writer, bytes) {
+  writer._push(
+    (val, buf, pos) => {
+      for (let i = 0; i < val.length; i++) buf[pos + i] = val[i]
+    },
+    bytes.length,
+    bytes
+  )
+}
 
-  // 2) el StickerMessage + premium(24)=0 + audioMessage(26)
-  const stickerBytes = Buffer.from(proto.Message.StickerMessage.encode(msg.stickerMessage).finish())
+// Campo 134 completo: FutureProof{ Message{ stickerMessage{ ...sticker, premium=0, audio } } }
+export function buildSoundField(stickerMessage, audioBytes) {
+  const stickerBytes = Buffer.from(proto.Message.StickerMessage.encode(stickerMessage).finish())
   const premium = Buffer.from([0xc0, 0x01, 0x00]) // campo 24 = 0
   const stickerWithAudio = Buffer.concat([stickerBytes, premium, lenField(26, audioBytes)])
-
-  // 3) Message{ stickerMessage(26) } -> FutureProof{ message(1) } -> campo 134
   const inner = lenField(26, stickerWithAudio)
   const futureProof = lenField(1, inner)
-  return Buffer.concat([restBytes, lenField(134, futureProof)])
+  return lenField(134, futureProof)
 }
 
 // ---------- parche de proto.Message.encode ----------
+// Importante: protobufjs llama a encode(msg, writer) también de forma ANIDADA
+// (por ejemplo dentro de deviceSentMessage) y espera recibir de vuelta un Writer,
+// porque después llama a .ldelim() sobre él. Por eso se devuelve siempre el Writer.
 function install() {
   if (installed) return
   installed = true
@@ -60,7 +66,14 @@ function install() {
     if (sha && registry.size) {
       const audio = registry.get(Buffer.from(sha).toString('hex'))
       if (audio) {
-        return { finish: () => buildSoundStickerBytes(msg, audio, originalEncode) }
+        // 1) el mensaje original SIN stickerMessage (conserva messageContextInfo, etc.)
+        const rest = Object.assign(Object.create(Object.getPrototypeOf(msg)), msg, {
+          stickerMessage: null
+        })
+        const w = originalEncode(rest, writer)
+        // 2) se agrega el campo 134 con el sticker + audio
+        writeRaw(w, buildSoundField(msg.stickerMessage, audio))
+        return w
       }
     }
     return originalEncode(msg, writer)
@@ -69,12 +82,7 @@ function install() {
 
 /**
  * Envía un sticker (webp) con sonido (ogg/opus) como UN solo mensaje.
- * @param {object} sock    conexión de Baileys
- * @param {string} jid     chat destino
- * @param {Buffer} sticker WebP (animado o estático) ya con EXIF
- * @param {Buffer} audio   Ogg/Opus
- * @param {number} seconds duración del audio en segundos
- * @param {object} quoted  mensaje al que se responde
+ * Si falla, lanza el error (y limpia el registro para que el envío normal no se vea afectado).
  */
 export async function sendSoundSticker(sock, jid, sticker, audio, seconds, quoted) {
   install()
@@ -94,5 +102,10 @@ export async function sendSoundSticker(sock, jid, sticker, audio, seconds, quote
   registry.set(key, audioBytes)
   if (registry.size > MAX_ENTRIES) registry.delete(registry.keys().next().value)
 
-  return sock.sendMessage(jid, { sticker }, { quoted })
+  try {
+    return await sock.sendMessage(jid, { sticker }, { quoted })
+  } catch (e) {
+    registry.delete(key) // que el reenvío "separado" use el sticker normal
+    throw e
+  }
 }

@@ -67,13 +67,13 @@ function run(cmd, args) {
   })
 }
 
-async function withTemp(inputBuffer, inExt, outExt, buildArgs) {
+async function withTemp(inputBuffer, inExt, outExt, buildArgs, inputArgs = []) {
   const id = crypto.randomBytes(6).toString('hex')
   const inp = path.join(os.tmpdir(), `${id}.${inExt}`)
   const out = path.join(os.tmpdir(), `${id}.${outExt}`)
   await fs.writeFile(inp, inputBuffer)
   try {
-    await run('ffmpeg', ['-y', '-i', inp, ...buildArgs, out])
+    await run('ffmpeg', ['-y', ...inputArgs, '-i', inp, ...buildArgs, out])
     return await fs.readFile(out)
   } finally {
     fs.unlink(inp).catch(() => {})
@@ -168,26 +168,28 @@ export async function imageToWebp(buffer, text = '') {
 const MAX_STICKER_BYTES = 500 * 1024 // objetivo
 const HARD_LIMIT_BYTES = 1024 * 1024 // WhatsApp rechaza más que esto
 
-// Si el sticker animado pesa demasiado, se reintenta con menos calidad, fps y duración
-export async function videoToWebp(buffer, text = '') {
+// Si el sticker animado pesa demasiado, se reintenta con menos calidad, fps y duración.
+// "-t" va ANTES de -i para que ffmpeg ni siquiera lea el resto del video (más rápido).
+export async function videoToWebp(buffer, text = '', maxSeconds = config.maxVideoSeconds) {
   const t = text ? await textFilter(text) : null
-  const maxT = config.maxVideoSeconds
   const attempts = [
-    { q: 45, fps: 15, t: maxT },
-    { q: 30, fps: 12, t: maxT },
-    { q: 20, fps: 10, t: Math.min(maxT, 8) },
-    { q: 10, fps: 8, t: Math.min(maxT, 6) },
-    { q: 5, fps: 6, t: Math.min(maxT, 4) }
+    { q: 40, fps: 12, t: maxSeconds, cl: 3 },
+    { q: 28, fps: 10, t: maxSeconds, cl: 4 },
+    { q: 18, fps: 8, t: Math.min(maxSeconds, 6), cl: 4 },
+    { q: 8, fps: 6, t: Math.min(maxSeconds, 4), cl: 4 }
   ]
   try {
     let out
-    for (const { q, fps, t: dur } of attempts) {
-      out = await withTemp(buffer, 'vid', 'webp', [
-        '-t', String(dur),
-        '-vf', `fps=${fps},${SQUARE}${t ? ',' + t.filter : ''}`,
-        '-c:v', 'libwebp', '-q:v', String(q), '-compression_level', '6',
-        '-loop', '0', '-an', '-vsync', '0'
-      ])
+    for (const { q, fps, t: dur, cl } of attempts) {
+      out = await withTemp(
+        buffer, 'vid', 'webp',
+        [
+          '-vf', `fps=${fps},${SQUARE}${t ? ',' + t.filter : ''}`,
+          '-c:v', 'libwebp', '-q:v', String(q), '-compression_level', String(cl),
+          '-loop', '0', '-an', '-vsync', '0'
+        ],
+        ['-t', String(dur)]
+      )
       if (out.length <= MAX_STICKER_BYTES) return out
     }
     if (out.length > HARD_LIMIT_BYTES) {
@@ -276,11 +278,11 @@ export async function probeDuration(buffer) {
 
 // Audio en ogg/opus (el formato que usa WhatsApp para el sonido del sticker)
 export function toSoundOgg(buffer, seconds) {
-  return withTemp(buffer, 'bin', 'ogg', [
-    '-vn', '-t', String(seconds),
-    '-c:a', 'libopus', '-b:a', '32k', '-ar', '48000', '-ac', '1',
-    '-application', 'voip'
-  ])
+  return withTemp(
+    buffer, 'bin', 'ogg',
+    ['-vn', '-c:a', 'libopus', '-b:a', '32k', '-ar', '48000', '-ac', '1', '-application', 'voip'],
+    ['-t', String(seconds)]
+  )
 }
 
 // ---------- Metadatos del sticker (nombre del paquete y autor) ----------
