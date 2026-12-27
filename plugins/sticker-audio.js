@@ -21,19 +21,21 @@ export default {
     const text = args.join(' ').replace(/["“”]/g, '').trim().slice(0, 80)
     const buffer = await download(sock, media.message)
 
+    const limit = config.soundStickerSeconds || 6
     const real = await probeDuration(buffer)
-    const seconds = Math.min(real || config.maxVideoSeconds, config.maxVideoSeconds)
+    const seconds = Math.min(real || limit, limit)
 
-    const webp = await videoToWebp(buffer, text)
-    const custom = await getName(sender)
-    const sticker = await addExif(webp, custom?.packName, custom?.author)
-
-    let audio
-    try {
-      audio = await toSoundOgg(buffer, seconds)
-    } catch {
+    // El sticker y el audio se preparan al mismo tiempo (más rápido)
+    const [webp, audio] = await Promise.all([
+      videoToWebp(buffer, text, seconds),
+      toSoundOgg(buffer, seconds).catch(() => null)
+    ])
+    if (!audio) {
       return reply('Ese video no tiene audio. Usa *' + config.prefix + 's* para un sticker normal.')
     }
+
+    const custom = await getName(sender)
+    const sticker = await addExif(webp, custom?.packName, custom?.author)
 
     // Modo "separate": sticker normal + nota de voz (por si el nativo falla)
     const sendSeparate = async () => {
