@@ -3,7 +3,7 @@ import {
   findMedia, download, videoToWebp, addExif, probeDuration, toSoundOgg, toVoiceNote
 } from '../utils/media.js'
 import { sendSoundSticker } from '../utils/soundSticker.js'
-import { getName } from '../utils/store.js'
+import { resolveNames } from '../utils/store.js'
 
 export default {
   name: 's+a',
@@ -34,8 +34,8 @@ export default {
       return reply('Ese video no tiene audio. Usa *' + config.prefix + 's* para un sticker normal.')
     }
 
-    const custom = await getName(sender)
-    const sticker = await addExif(webp, custom?.packName, custom?.author)
+    const { packName, author } = await resolveNames(m, sender, sock)
+    const sticker = await addExif(webp, packName, author)
 
     // Modo "separate": sticker normal + nota de voz (por si el nativo falla)
     const sendSeparate = async () => {
