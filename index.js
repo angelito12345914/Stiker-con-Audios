@@ -12,6 +12,27 @@ import path from 'node:path'
 import config from './config/config.js'
 import { getText } from './utils/media.js'
 
+// ---------- Estabilidad ----------
+// Un error suelto de la librería (por ejemplo un "bad-request" de WhatsApp al pedir
+// que reenvíen un mensaje) NO debe apagar el bot. Se avisa y se sigue.
+process.on('unhandledRejection', (err) => {
+  console.error('[aviso] error controlado:', err?.message || err)
+})
+process.on('uncaughtException', (err) => {
+  console.error('[aviso] excepción controlada:', err?.message || err)
+})
+
+// Silencia el ruido de sesiones viejas de libsignal (Bad MAC, Failed to decrypt, etc.)
+const NOISE =
+  /^(Failed to decrypt message|Session error|Closing session|Closing open session|Removing old closed session|Decrypted message with closed session|Migrating session|Bad MAC)/
+for (const k of ['log', 'info', 'warn', 'error']) {
+  const original = console[k].bind(console)
+  console[k] = (...args) => {
+    if (typeof args[0] === 'string' && NOISE.test(args[0])) return
+    original(...args)
+  }
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const AUTH_DIR = 'baileys_auth_info'
 const logger = pino({ level: 'silent' })
@@ -88,7 +109,7 @@ async function start() {
         process.exit(0)
       }
       console.log('Reconectando...')
-      start()
+      setTimeout(start, 2000)
     }
   })
 
