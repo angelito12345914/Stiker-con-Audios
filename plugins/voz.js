@@ -1,20 +1,33 @@
 import config from '../config/config.js'
-import { findMedia, download, applyVoice, VOICE_EFFECTS } from '../utils/media.js'
+import { findMedia, download, applyVoice } from '../utils/media.js'
+import { EFFECTS, effectsList } from '../utils/effects.js'
 
 export default {
   name: 'voz',
-  aliases: ['voice', 'efecto'],
-  help: 'Efectos de voz: #voz ardilla | grave | eco | robot | rapido | lento',
+  aliases: ['voice', 'efecto', 'efectos'],
+  help: 'Efectos de voz (responde a un audio): #voz ardilla, mono, delfin... (#voz para ver todos)',
   async run({ sock, m, jid, args, reply }) {
-    const list = Object.keys(VOICE_EFFECTS).join(', ')
     const effect = (args[0] || '').toLowerCase()
     const media = findMedia(m)
 
-    if (!media || !['videoMessage', 'audioMessage'].includes(media.type) || !VOICE_EFFECTS[effect]) {
-      return reply(`Responde a un audio con *${config.prefix}voz <efecto>*\nEfectos: ${list}`)
+    if (!effect || !EFFECTS[effect]) {
+      return reply(
+        `🎙️ *Efectos de voz*\nResponde a un audio con *${config.prefix}voz <efecto>*\n\n` +
+        effectsList() +
+        (effect ? `\n\n❌ "${effect}" no existe.` : '')
+      )
     }
+    if (!media || !['videoMessage', 'audioMessage'].includes(media.type)) {
+      return reply(`Responde a un audio o nota de voz con *${config.prefix}voz ${effect}*`)
+    }
+
     const buffer = await download(sock, media.message)
     const audio = await applyVoice(buffer, effect)
-    await sock.sendMessage(jid, { audio, mimetype: 'audio/mpeg' }, { quoted: m })
+    // Se envía como nota de voz
+    await sock.sendMessage(
+      jid,
+      { audio, mimetype: 'audio/ogg; codecs=opus', ptt: true },
+      { quoted: m }
+    )
   }
 }
