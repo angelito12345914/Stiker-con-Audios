@@ -15,9 +15,13 @@ COMANDOS
   #tomp3              saca el audio de un video o nota de voz
   #tovn               convierte audio/video en nota de voz
   #speed 1.5          cambia la velocidad de un audio (0.5 a 3)
-  #voz ardilla|grave|eco|robot|rapido|lento
+  #voz <efecto>       32 efectos de voz (ardilla, mono, delfin, robot...). #voz sin nada = lista completa
   #todos mensaje      menciona a todos en el grupo (solo admins por defecto)
+  #mute @persona [min]   silencia a alguien en el grupo (borra sus mensajes; el bot debe ser admin)
+  #unmute @persona       quita el silencio (#unmute todos)
+  #mutelist              quién está silenciado
   #ping               velocidad y salud del bot
+  #modo todos|admins|yo   quién puede usar el bot (solo el dueño lo cambia)
   #menu               lista de comandos
 
 Para agregar un comando nuevo: crea un archivo en plugins/ con
@@ -31,3 +35,11 @@ STICKERS CON SONIDO (#s+a)
     'native'   = un solo sticker con sonido (por defecto)
     'separate' = sticker normal + nota de voz (si el nativo llega mudo)
 - Pruébalo enviándoselo a otra persona o a un grupo, no a tu propio chat.
+
+DIAGNÓSTICO (si el bot conecta pero no responde)
+  BOT_DEBUG=1 bash start.sh
+  Muestra cada mensaje que llega y no oculta ningún aviso.
+
+APAGAR EL BOT
+  Usa Ctrl+C una vez y espera el mensaje "Guardando sesión y cerrando".
+  La sesión se guarda a prueba de apagones (utils/authState.js).

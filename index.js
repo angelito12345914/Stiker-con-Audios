@@ -1,5 +1,5 @@
 import makeWASocket, {
-  useMultiFileAuthState,
+  makeCacheableSignalKeyStore,
   DisconnectReason,
   fetchLatestBaileysVersion,
   Browsers
@@ -11,11 +11,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import config from './config/config.js'
 import { getText } from './utils/media.js'
+import { getSettings } from './utils/settings.js'
+import { hasAccess } from './utils/perms.js'
+import { isMutedSender } from './utils/muted.js'
+import { useAtomicAuthState } from './utils/authState.js'
 
 // ---------- Estabilidad ----------
 // Un error suelto de la librería (por ejemplo un "bad-request" de WhatsApp al pedir
 // que reenvíen un mensaje) NO debe apagar el bot. Se avisa y se sigue.
 process.on('unhandledRejection', (err) => {
+  // "bad-request" aparece cuando WhatsApp rechaza reenviar un mensaje viejo que no se pudo
+  // descifrar. Es inofensivo, así que no se muestra. Cualquier otro error sí se avisa.
+  if (err?.message === 'bad-request') return
   console.error('[aviso] error controlado:', err?.message || err)
 })
 process.on('uncaughtException', (err) => {
@@ -23,9 +30,11 @@ process.on('uncaughtException', (err) => {
 })
 
 // Silencia el ruido de sesiones viejas de libsignal (Bad MAC, Failed to decrypt, etc.)
+// Diagnóstico: BOT_DEBUG=1 bash start.sh  -> no oculta avisos y muestra cada mensaje que llega
+const DEBUG = process.env.BOT_DEBUG === '1'
 const NOISE =
   /^(Failed to decrypt message|Session error|Closing session|Closing open session|Removing old closed session|Decrypted message with closed session|Migrating session|Bad MAC)/
-for (const k of ['log', 'info', 'warn', 'error']) {
+for (const k of DEBUG ? [] : ['log', 'info', 'warn', 'error']) {
   const original = console[k].bind(console)
   console[k] = (...args) => {
     if (typeof args[0] === 'string' && NOISE.test(args[0])) return
@@ -66,22 +75,42 @@ async function askLinkMode() {
   rl.close()
 }
 
+const seen = new Set() // ids de mensajes ya procesados
+
 // ---------- Conexión ----------
+let activeSock = null // el único socket vivo
+let saveActiveCreds = null
+let reconnectTimer = null
+
 async function start() {
-  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR)
+  // Si quedaba un socket anterior, se cierra antes de abrir el nuevo (nunca dos a la vez)
+  if (activeSock) {
+    try {
+      activeSock.ev.removeAllListeners()
+      activeSock.end(undefined)
+    } catch {}
+    activeSock = null
+  }
+
+  const { state, saveCreds } = await useAtomicAuthState(AUTH_DIR)
+  saveActiveCreds = saveCreds
   const { version } = await fetchLatestBaileysVersion()
 
   if (!state.creds.registered && !linkMode) await askLinkMode()
 
   const sock = makeWASocket({
     version,
-    auth: state,
+    auth: {
+      creds: state.creds,
+      keys: makeCacheableSignalKeyStore(state.keys, logger)
+    },
     logger,
     browser: Browsers.ubuntu('Chrome'),
     printQRInTerminal: false,
     markOnlineOnConnect: false
   })
 
+  activeSock = sock
   sock.ev.on('creds.update', saveCreds)
 
   if (!state.creds.registered && linkMode === 'code') {
@@ -103,19 +132,44 @@ async function start() {
     }
     if (connection === 'open') console.log('✅ Bot conectado')
     if (connection === 'close') {
+      if (sock !== activeSock) return // evento de un socket viejo
       const status = lastDisconnect?.error?.output?.statusCode
       if (status === DisconnectReason.loggedOut) {
         console.log(`Sesión cerrada. Borra la carpeta ${AUTH_DIR} y vuelve a vincular.`)
         process.exit(0)
       }
-      console.log('Reconectando...')
-      setTimeout(start, 2000)
+      if (status === DisconnectReason.connectionReplaced) {
+        console.log('⚠️ Esta sesión se abrió en OTRO lugar (otra pestaña de Termux u otro equipo).')
+        console.log('   Cierra la otra copia del bot y vuelve a iniciar solo una.')
+        process.exit(0)
+      }
+      console.log(`Reconectando... (motivo: ${status ?? 'desconocido'})`)
+      clearTimeout(reconnectTimer)
+      reconnectTimer = setTimeout(start, 2000)
     }
   })
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return
     for (const m of messages) {
+      if (DEBUG) {
+        const what =
+          getText(m).slice(0, 60) ||
+          Object.keys(m.message || {})[0] ||
+          '(vacío: no se pudo descifrar)'
+        console.log(`📩 [${type}] ${m.key.fromMe ? '(yo) ' : ''}${m.key.remoteJid} → ${what}`)
+      }
+      // Normalmente llegan como "notify"; los "append" solo se aceptan si son recientes
+      if (type !== 'notify') {
+        const age = Date.now() / 1000 - Number(m.messageTimestamp || 0)
+        if (type !== 'append' || age > 30) continue
+      }
+      // Evita procesar dos veces el mismo mensaje
+      const id = m.key.id
+      if (id) {
+        if (seen.has(id)) continue
+        seen.add(id)
+        if (seen.size > 500) seen.delete(seen.values().next().value)
+      }
       try {
         await handle(sock, m)
       } catch (e) {
@@ -131,6 +185,14 @@ const QUIET_COMMANDS = new Set(['menu', 'setname'])
 
 async function handle(sock, m) {
   if (!m.message || m.key.remoteJid === 'status@broadcast') return
+  // Silenciados: en grupos, sus mensajes se borran (el bot debe ser admin)
+  if (m.key.remoteJid?.endsWith('@g.us') && !m.key.fromMe && m.key.participant) {
+    if (await isMutedSender(sock, m.key.remoteJid, m.key.participant)) {
+      await sock.sendMessage(m.key.remoteJid, { delete: m.key }).catch(() => {})
+      return
+    }
+  }
+
   const text = getText(m).trim()
   if (!text.startsWith(config.prefix)) return
 
@@ -143,6 +205,13 @@ async function handle(sock, m) {
     ? (sock.user?.id || jid).replace(/:\d+@/, '@')
     : (m.key.participant || jid)
   const reply = (t) => sock.sendMessage(jid, { text: t }, { quoted: m })
+
+  // Control de acceso: 'all' (cualquiera) | 'admins' (dueño + admins) | 'owner' (solo el dueño)
+  const mode = (await getSettings()).access ?? config.access ?? 'all'
+  if (mode !== 'all' && !(await hasAccess(sock, m, jid, sender, mode))) {
+    console.log(`[acceso] "${plugin.name}" ignorado de ${sender} (modo ${mode})`)
+    return
+  }
 
   // Reacción al mensaje: ⏳ mientras trabaja, ✅ al terminar, ❌ si falla
   const quiet = QUIET_COMMANDS.has(plugin.name)
@@ -169,5 +238,19 @@ async function printQR(qr) {
     console.log('Falta qrcode-terminal. Ejecuta: npm i qrcode-terminal\nO vincula con código.')
   }
 }
+
+// ---------- Apagado limpio ----------
+// Al cerrar con Ctrl+C (o si Android pide cerrar Termux), se guarda la sesión antes de salir
+let closing = false
+async function shutdown(signal) {
+  if (closing) return
+  closing = true
+  console.log(`\nGuardando sesión y cerrando (${signal})...`)
+  try {
+    await Promise.race([saveActiveCreds?.(), new Promise((r) => setTimeout(r, 2500))])
+  } catch {}
+  process.exit(signal === 'SIGINT' ? 130 : 0)
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => shutdown(sig))
 
 start()
