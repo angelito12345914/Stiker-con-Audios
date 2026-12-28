@@ -10,6 +10,7 @@ import {
 } from '@whiskeysockets/baileys'
 import pkg from 'node-webpmux'
 import config from '../config/config.js'
+import { EFFECTS, atempoChain } from './effects.js'
 
 const { Image } = pkg
 const logger = pino({ level: 'silent' })
@@ -220,35 +221,25 @@ export function toVoiceNote(buffer) {
   ])
 }
 
-// atempo solo acepta 0.5–2.0 por filtro, así que se encadena
-export function atempoChain(factor) {
-  const out = []
-  let f = factor
-  while (f > 2) { out.push('atempo=2.0'); f /= 2 }
-  while (f < 0.5) { out.push('atempo=0.5'); f /= 0.5 }
-  out.push(`atempo=${f.toFixed(4)}`)
-  return out.join(',')
-}
-
 export function changeSpeed(buffer, factor) {
   return withTemp(buffer, 'bin', 'mp3', [
     '-vn', '-filter:a', atempoChain(factor), '-c:a', 'libmp3lame', '-q:a', '3'
   ])
 }
 
-export const VOICE_EFFECTS = {
-  ardilla: 'aresample=44100,asetrate=44100*1.5,aresample=44100,atempo=0.6667',
-  grave: 'aresample=44100,asetrate=44100*0.75,aresample=44100,atempo=1.3333',
-  eco: 'aecho=0.8:0.88:60|120:0.4|0.3',
-  robot: 'aresample=44100,asetrate=44100*0.9,aresample=44100,atempo=1.1111,aecho=0.8:0.88:6:0.5',
-  rapido: atempoChain(1.5),
-  lento: atempoChain(0.75)
+// Aplica un efecto de voz y lo devuelve como nota de voz (ogg/opus)
+export function applyVoice(buffer, effect) {
+  return withTemp(buffer, 'bin', 'ogg', [
+    '-vn', '-filter:a', EFFECTS[effect].filter,
+    '-c:a', 'libopus', '-b:a', '48k', '-ar', '48000', '-ac', '1', '-application', 'voip'
+  ])
 }
 
-export function applyVoice(buffer, effect) {
-  return withTemp(buffer, 'bin', 'mp3', [
-    '-vn', '-filter:a', VOICE_EFFECTS[effect], '-c:a', 'libmp3lame', '-q:a', '3'
-  ])
+// Contexto del mensaje: menciones (@) y a quién se está respondiendo
+export function getContextInfo(m) {
+  const c = normalizeMessageContent(m.message) || {}
+  const type = Object.keys(c)[0]
+  return c[type]?.contextInfo || {}
 }
 
 // ---------- Sound stickers ----------
