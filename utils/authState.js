@@ -32,13 +32,16 @@ export async function useAtomicAuthState(folder) {
       await fs.rename(tmp, target) // el cambio es "todo o nada"
     })
 
-  const readData = async (file) => {
-    try {
-      return JSON.parse(await fs.readFile(full(file), 'utf8'), BufferJSON.reviver)
-    } catch {
-      return null
-    }
-  }
+  // Las lecturas esperan su turno en la misma cola: nunca se lee un valor viejo
+  // mientras hay una escritura pendiente del mismo archivo
+  const readData = (file) =>
+    enqueue(file, async () => {
+      try {
+        return JSON.parse(await fs.readFile(full(file), 'utf8'), BufferJSON.reviver)
+      } catch {
+        return null
+      }
+    })
 
   const removeData = (file) =>
     enqueue(file, async () => {
