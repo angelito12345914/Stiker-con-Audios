@@ -77,6 +77,15 @@ async function askLinkMode() {
 
 const seen = new Set() // ids de mensajes ya procesados
 
+// Memoria de mensajes enviados. Cuando un teléfono no puede abrir un mensaje del bot
+// ("Esperando mensaje..."), WhatsApp pide que se reenvíe, y para eso hay que tenerlo guardado.
+const sent = new Map()
+function remember(id, message) {
+  if (!id || !message) return
+  sent.set(id, message)
+  if (sent.size > 1000) sent.delete(sent.keys().next().value)
+}
+
 // ---------- Conexión ----------
 let activeSock = null // el único socket vivo
 let saveActiveCreds = null
@@ -105,6 +114,7 @@ async function start() {
       keys: makeCacheableSignalKeyStore(state.keys, logger)
     },
     logger,
+    getMessage: async (key) => sent.get(key.id),
     browser: Browsers.ubuntu('Chrome'),
     printQRInTerminal: false,
     markOnlineOnConnect: false
@@ -112,6 +122,14 @@ async function start() {
 
   activeSock = sock
   sock.ev.on('creds.update', saveCreds)
+
+  // Todo lo que el bot envía se guarda para poder reenviarlo si hace falta
+  const originalSend = sock.sendMessage.bind(sock)
+  sock.sendMessage = async (...args) => {
+    const result = await originalSend(...args)
+    remember(result?.key?.id, result?.message)
+    return result
+  }
 
   if (!state.creds.registered && linkMode === 'code') {
     setTimeout(async () => {
@@ -151,6 +169,7 @@ async function start() {
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     for (const m of messages) {
+      if (m.key.fromMe) remember(m.key.id, m.message)
       if (DEBUG) {
         const what =
           getText(m).slice(0, 60) ||
