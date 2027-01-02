@@ -20,6 +20,9 @@ COMANDOS
   #mute @persona [min]   silencia a alguien en el grupo (borra sus mensajes; el bot debe ser admin)
   #unmute @persona       quita el silencio (#unmute todos)
   #mutelist              quién está silenciado
+  #ia pregunta        mini cerebro (Claude si hay clave en .env, si no Wikipedia). #ia on/off = automático en el chat
+  #play canción       fragmento de 30 s + enlace a la canción completa
+  #resetsesion        repara la sesión sin volver a vincular (solo el dueño)
   #ping               velocidad y salud del bot
   #modo todos|admins|yo   quién puede usar el bot (solo el dueño lo cambia)
   #menu               lista de comandos
@@ -43,3 +46,7 @@ DIAGNÓSTICO (si el bot conecta pero no responde)
 APAGAR EL BOT
   Usa Ctrl+C una vez y espera el mensaje "Guardando sesión y cerrando".
   La sesión se guarda a prueba de apagones (utils/authState.js).
+
+IA (mini cerebro): crea el archivo .env con una línea:  ANTHROPIC_API_KEY=tu_clave
+  (.env NO se sube a GitHub). Sin clave, #ia busca en Wikipedia.
+SI EL BOT NO RESPONDE:  cd ~/mibot && rm -f baileys_auth_info/session-* baileys_auth_info/sender-key-* && bash start.sh

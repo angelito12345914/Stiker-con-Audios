@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Funciona en Termux y en Linux
 cd "$(dirname "$0")"
+DIR="$(pwd)"
 
 if command -v pkg >/dev/null 2>&1; then
   command -v node   >/dev/null 2>&1 || pkg install -y nodejs
@@ -8,6 +9,17 @@ if command -v pkg >/dev/null 2>&1; then
 fi
 
 [ -d node_modules ] || npm install
+
+# Cierra copias viejas de ESTE bot que hayan quedado abiertas (dos copias dañan la sesión)
+if command -v pgrep >/dev/null 2>&1; then
+  for pid in $(pgrep -f "node index.js" 2>/dev/null); do
+    if [ "$pid" != "$$" ] && [ "$(readlink /proc/$pid/cwd 2>/dev/null)" = "$DIR" ]; then
+      echo "Cerrando una copia vieja del bot (PID $pid)..."
+      kill "$pid" 2>/dev/null
+    fi
+  done
+  sleep 1
+fi
 
 # Si el bot se cae por un error, se reinicia solo. Con Ctrl+C se apaga de verdad.
 while true; do

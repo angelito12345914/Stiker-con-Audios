@@ -1,3 +1,4 @@
+import './utils/env.js' // carga .env (clave de la IA) antes que nada
 import makeWASocket, {
   makeCacheableSignalKeyStore,
   DisconnectReason,
@@ -11,10 +12,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import config from './config/config.js'
 import { getText } from './utils/media.js'
-import { getSettings } from './utils/settings.js'
+import { getSettings, setSetting } from './utils/settings.js'
 import { hasAccess } from './utils/perms.js'
 import { isMutedSender } from './utils/muted.js'
 import { useAtomicAuthState } from './utils/authState.js'
+import { acquireLock } from './utils/lock.js'
+import { AUTH_DIR, clearSignalSessions, makeFloodDetector } from './utils/heal.js'
+import { autoReply } from './utils/brain.js'
 
 // ---------- Estabilidad ----------
 // Un error suelto de la librería (por ejemplo un "bad-request" de WhatsApp al pedir
@@ -29,22 +33,41 @@ process.on('uncaughtException', (err) => {
   console.error('[aviso] excepción controlada:', err?.message || err)
 })
 
-// Silencia el ruido de sesiones viejas de libsignal (Bad MAC, Failed to decrypt, etc.)
 // Diagnóstico: BOT_DEBUG=1 bash start.sh  -> no oculta avisos y muestra cada mensaje que llega
 const DEBUG = process.env.BOT_DEBUG === '1'
+// Silencia el ruido de sesiones viejas de libsignal (Bad MAC, Failed to decrypt, etc.)
 const NOISE =
   /^(Failed to decrypt message|Session error|Closing session|Closing open session|Removing old closed session|Decrypted message with closed session|Migrating session|Bad MAC)/
-for (const k of DEBUG ? [] : ['log', 'info', 'warn', 'error']) {
+
+// Si llegan MUCHOS errores de descifrado seguidos, la sesión de cifrado está desincronizada.
+// El bot la repara solo (sin perder la vinculación) y se reinicia. Máximo una vez cada 30 minutos.
+const floodHit = makeFloodDetector({ limit: 12, windowMs: 60_000, onFlood: () => healSession() })
+for (const k of ['log', 'info', 'warn', 'error']) {
   const original = console[k].bind(console)
   console[k] = (...args) => {
-    if (typeof args[0] === 'string' && NOISE.test(args[0])) return
+    if (typeof args[0] === 'string') {
+      if (/^Failed to decrypt message/.test(args[0])) floodHit()
+      if (!DEBUG && NOISE.test(args[0])) return
+    }
     original(...args)
   }
 }
 
+async function healSession() {
+  const last = (await getSettings()).lastHeal || 0
+  if (Date.now() - last < 30 * 60_000) return // ya se reparó hace poco: no se repite en bucle
+  await setSetting('lastHeal', Date.now())
+  console.log('[sesión] Demasiados errores de descifrado: reparando la sesión (sin volver a vincular)...')
+  const n = await clearSignalSessions(AUTH_DIR)
+  console.log(`[sesión] ${n} archivos de cifrado limpiados. Reiniciando...`)
+  process.exit(1) // start.sh lo vuelve a encender
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const AUTH_DIR = 'baileys_auth_info'
 const logger = pino({ level: 'silent' })
+
+// Una sola copia del bot: si quedó otra abierta, se cierra
+await acquireLock(path.join(__dirname, 'data'))
 
 // ---------- Cargar plugins ----------
 const plugins = new Map()
@@ -200,7 +223,7 @@ async function start() {
 
 // ---------- Manejo de comandos ----------
 // Comandos rápidos que no necesitan reacción
-const QUIET_COMMANDS = new Set(['menu', 'setname'])
+const QUIET_COMMANDS = new Set(['menu', 'setname', 'ia', 'resetsesion'])
 
 async function handle(sock, m) {
   if (!m.message || m.key.remoteJid === 'status@broadcast') return
@@ -213,7 +236,10 @@ async function handle(sock, m) {
   }
 
   const text = getText(m).trim()
-  if (!text.startsWith(config.prefix)) return
+  if (!text.startsWith(config.prefix)) {
+    await autoReply(sock, m, text) // "mini cerebro" en modo automático (#ia on)
+    return
+  }
 
   const [cmd, ...args] = text.slice(config.prefix.length).split(/\s+/)
   const plugin = plugins.get(cmd.toLowerCase())
